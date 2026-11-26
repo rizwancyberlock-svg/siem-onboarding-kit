@@ -1,0 +1,88 @@
+id = "firewall-cef-generic"
+name = "Other firewalls and proxies via CEF (Palo Alto, Check Point, Sophos, Zscaler, Squid...)"
+category = "Network"
+priority = 2
+why = "Any NGFW or proxy that can emit CEF lands in the same normalized shape, which unlocks the vendor-neutral network detections: scans, sweeps, egress probing, cleartext protocols, large transfers, threat-intel matches and web exploit patterns."
+
+collect = [
+  ["Traffic / session logs", "Source, destination, port, action, bytes"],
+  ["Threat logs", "IPS, AV, URL / DNS security verdicts"],
+  ["URL / proxy logs", "RequestURL, user agent, category (proxies, web gateways)"],
+  ["System / config logs", "Admin logins and policy changes"],
+]
+config = [
+  "Configure the device's syslog profile for CEF over TCP to the collector (Palo Alto: Device > Server Profiles > Syslog with the CEF custom format; Check Point: Log Exporter in CEF).",
+  "Log session end with byte counts (session start alone has no bytes).",
+  "Include URL and user-agent fields on proxy / URL-filtering logs - web detections depend on them.",
+]
+noise = [
+  "Session-start AND session-end logging doubles volume and double-counts bytes - prefer session end only.",
+]
+
+[ingest]
+secops = "Syslog to Bindplane / SecOps forwarder with the vendor-specific ingestion label (e.g. PAN_FIREWALL, CHECKPOINT_FIREWALL, ZSCALER_WEBPROXY) - use the native parser rather than generic CEF when one exists."
+sentinel = "Common Event Format (CEF) via AMA connector into CommonSecurityLog (vendor connectors such as 'Palo Alto Networks via AMA' use the same table)."
+splunk = "Vendor add-ons (Splunk Add-on for Palo Alto Networks, Check Point, Zscaler) mapping to CIM Network_Traffic and Web."
+qradar = "Vendor DSM (Palo Alto PA Series, Check Point, Zscaler NSS) via syslog / LEEF."
+
+[sizing]
+event_bytes = 650
+units = [
+  ["firewall per 1,000 users (all sessions)", 150, 1500],
+  ["web proxy per 1,000 users", 50, 400],
+]
+
+[fields]
+rows = [
+  ["Source / destination IP", "principal.ip / target.ip", "SourceIP / DestinationIP", "src / dest", "sourceip / destinationip"],
+  ["Port / protocol", "target.port / network.ip_protocol", "DestinationPort / Protocol", "dest_port / transport", "destinationport / protocol"],
+  ["Action", "security_result.action", "DeviceAction", "action", "Event Name"],
+  ["URL / user agent", "target.url / network.http.user_agent", "RequestURL / RequestClientApplication", "url / http_user_agent", "URL / User Agent"],
+  ["Bytes", "network.sent_bytes / received_bytes", "SentBytes / ReceivedBytes", "bytes_out / bytes_in", "BytesSent / BytesReceived"],
+]
+
+[health]
+secops = '''
+metadata.event_type = "NETWORK_CONNECTION"
+$product = metadata.product_name
+match:
+  $product
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $events desc
+'''
+sentinel = '''
+CommonSecurityLog
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), WithBytes = countif(SentBytes > 0), WithUrl = countif(isnotempty(RequestURL)), LastSeen = max(TimeGenerated) by DeviceVendor, DeviceProduct
+| order by Events desc
+'''
+splunk = '''
+| tstats count latest(_time) AS last_seen FROM datamodel=Network_Traffic WHERE earliest=-24h BY All_Traffic.vendor_product
+'''
+qradar = '''
+SELECT LOGSOURCETYPENAME(devicetype) AS source_type, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE CATEGORYNAME(category) ILIKE '%Firewall%'
+GROUP BY devicetype
+ORDER BY events DESC
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "DeviceAction values are normalized (allow / deny / drop) - several network rules filter on them.",
+  "SentBytes is populated, otherwise exfiltration and anomaly rules see zero.",
+]
+
+[detections]
+kql = ["CommonSecurityLog"]
+yaral = ["network/generic"]
+
+[sample]
+format = "CEF (abridged)"
+log = '''
+CEF:0|Palo Alto Networks|PAN-OS|11.1|end|TRAFFIC|1|src=10.20.5.44 dst=93.184.216.34 spt=50322 dpt=21 proto=TCP act=allow out=48213 in=1022 app=ftp
+'''

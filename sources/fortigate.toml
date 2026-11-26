@@ -1,0 +1,91 @@
+id = "fortigate"
+name = "Fortinet FortiGate firewall"
+category = "Network"
+priority = 1
+why = "Perimeter and internal segmentation traffic, VPN logins, admin activity and UTM verdicts (IPS, AV, web filter, botnet C2). Usually the first network source onboarded."
+
+collect = [
+  ["traffic (forward / local)", "Allowed and denied sessions with bytes"],
+  ["event (system, VPN, user)", "Admin logins, config changes (logid 0100044545-7), SSL-VPN logins / failures"],
+  ["utm (ips, virus, webfilter, app-ctrl, dns)", "Threat verdicts and botnet / C2 detections"],
+]
+config = [
+  "config log syslogd setting -> set status enable, set server <collector>, set format cef (or default + vendor parser), set mode reliable (TCP).",
+  "Enable 'log traffic all' on policies that matter (internet egress, inter-zone, VPN) - 'utm only' hides the denied and allowed baseline.",
+  "Enable logging of SSL-VPN events and admin events.",
+  "Make sure the firewall's own clock uses NTP; time skew breaks correlation.",
+]
+noise = [
+  "Local-in traffic to the firewall's own interfaces from the internet (blocked scans) - keep it, but don't alert on it.",
+  "Broadcast / multicast traffic logs - disable at policy level.",
+]
+
+[ingest]
+secops = "Syslog to Bindplane / SecOps forwarder, ingestion label FORTINET_FIREWALL."
+sentinel = "CEF via AMA connector (Fortinet FortiGate Next-Generation Firewall via AMA) into CommonSecurityLog."
+splunk = "Fortinet FortiGate Add-on for Splunk (sourcetype fgt_traffic, fgt_utm, fgt_event)."
+qradar = "Fortinet FortiGate Security Gateway DSM via syslog."
+
+[sizing]
+event_bytes = 550
+units = [
+  ["firewall per 1,000 users (log traffic all)", 150, 1200],
+  ["firewall per 1,000 users (utm + denied only)", 10, 120],
+]
+
+[fields]
+rows = [
+  ["Source IP", "principal.ip", "SourceIP", "src", "sourceip"],
+  ["Destination IP / port", "target.ip / target.port", "DestinationIP / DestinationPort", "dest / dest_port", "destinationip / destinationport"],
+  ["Action", "security_result.action", "DeviceAction", "action", "Event Name"],
+  ["Bytes sent", "network.sent_bytes", "SentBytes", "bytes_out", "BytesSent"],
+  ["Log id / subtype", "metadata.product_event_type", "DeviceEventClassID", "logid", "Event Name"],
+]
+
+[health]
+secops = '''
+metadata.log_type = "FORTINET_FIREWALL"
+$type = metadata.event_type
+match:
+  $type
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $events desc
+'''
+sentinel = '''
+CommonSecurityLog
+| where TimeGenerated > ago(24h)
+| where DeviceVendor == "Fortinet"
+| summarize Events = count(), Actions = make_set(DeviceAction, 10), LastSeen = max(TimeGenerated) by DeviceProduct, Computer
+'''
+splunk = '''
+index=* sourcetype=fgt_* earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY host, sourcetype
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Fortinet%'
+GROUP BY logsourceid
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "Both allowed and denied traffic appear (action / DeviceAction has several values).",
+  "SentBytes / ReceivedBytes are populated on session-end logs.",
+  "A failed SSL-VPN login on a test account is visible.",
+]
+
+[detections]
+kql = ["CommonSecurityLog"]
+yaral = ["network/fortigate", "network/generic"]
+
+[sample]
+format = "FortiGate syslog (key=value, abridged)"
+log = '''
+date=2026-11-20 time=09:31:07 devname="FGT-HQ" logid="0000000013" type="traffic" subtype="forward" srcip=10.20.5.44 srcport=51544
+dstip=185.199.110.133 dstport=443 action="accept" policyid=12 service="HTTPS" sentbyte=1842211 rcvdbyte=9314
+'''

@@ -1,0 +1,83 @@
+id = "dlp"
+name = "Data Loss Prevention (Microsoft Purview, Symantec, Forcepoint, Netskope)"
+category = "Data security"
+priority = 2
+why = "DLP incidents show sensitive data leaving through email, web uploads, USB, print and personal cloud storage - and repeated overrides show insiders deliberately working around controls."
+
+collect = [
+  ["DLP incidents / rule matches", "Policy, severity, channel, user, destination, matched data types"],
+  ["User overrides / justifications", "Business-justification overrides of blocks"],
+  ["Policy changes", "Policies disabled, deleted or switched to monitor-only"],
+]
+config = [
+  "Purview: DLP events are in the Unified Audit Log (DlpRuleMatch) - onboard m365-audit first; Endpoint DLP events also appear in Defender XDR.",
+  "Symantec DLP: Enforce server > System > Servers > syslog response rules on incidents (CEF).",
+  "Forcepoint / Netskope: SIEM export (CEF over syslog or API).",
+  "Send incident metadata, not the matched content itself - never forward the sensitive data into the SIEM.",
+]
+noise = [
+  "Low-severity informational policies (e.g. 'external email' tips) - forward medium and above.",
+]
+
+[ingest]
+secops = "Purview via the Office 365 feed (OFFICE_365); Symantec / Forcepoint / Netskope via syslog or API with their parsers (verify ingestion labels)."
+sentinel = "Purview: Microsoft 365 connector (OfficeActivity, DlpRuleMatch) and Defender XDR; third-party DLP via CEF into CommonSecurityLog."
+splunk = "Vendor add-ons (Symantec DLP, Forcepoint, Netskope) and the Office 365 add-on, CIM DLP data model."
+qradar = "Symantec DLP DSM, Forcepoint DSM, Netskope DSM; Purview via the Office 365 DSM."
+
+[sizing]
+event_bytes = 2000
+units = [
+  ["1,000 users (incidents)", 0.005, 0.2],
+]
+
+[fields]
+rows = [
+  ["User", "principal.user.userid", "UserId / SourceUserName", "user", "username"],
+  ["Policy / rule", "security_result.rule_name", "PolicyName / Activity", "signature", "Event Name"],
+  ["Severity", "security_result.severity", "Severity / LogSeverity", "severity", "Severity"],
+  ["Destination", "network.email.to / target.url / target.hostname", "Recipients / RequestURL", "recipient / dest", "Destination"],
+]
+
+[health]
+secops = '''
+metadata.product_name = /dlp|data loss|purview|forcepoint|netskope/ nocase
+$product = metadata.product_name
+match:
+  $product
+outcome:
+  $incidents = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+'''
+sentinel = '''
+OfficeActivity
+| where TimeGenerated > ago(7d)
+| where Operation in ("DlpRuleMatch", "DLPRuleMatch", "DlpRuleUndo")
+| summarize Matches = count(), Users = dcount(UserId), LastSeen = max(TimeGenerated) by OfficeWorkload
+'''
+splunk = '''
+| tstats count latest(_time) AS last_seen FROM datamodel=DLP WHERE earliest=-7d BY DLP_Incidents.vendor_product
+'''
+qradar = '''
+SELECT LOGSOURCETYPENAME(devicetype) AS source_type, COUNT(*) AS incidents, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%DLP%' OR LOGSOURCETYPENAME(devicetype) ILIKE '%Forcepoint%' OR LOGSOURCETYPENAME(devicetype) ILIKE '%Netskope%'
+GROUP BY devicetype
+LAST 7 DAYS
+'''
+
+[quality]
+checks = [
+  "Incidents carry the user identity in the same format as identity logs (UPN), so correlation works.",
+  "Matched content is NOT present in the SIEM events (privacy and compliance).",
+]
+
+[detections]
+kql = ["OfficeActivity"]
+yaral = ["dlp"]
+
+[sample]
+format = "DLP incident (CEF, abridged)"
+log = '''
+CEF:0|Symantec|DLP|16.0|incident|PCI DSS - Card numbers to personal email|8|suser=f.ali@example.com duser=f.ali.home@gmail.com act=Blocked cs1=Email cs1Label=Channel
+'''

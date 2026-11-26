@@ -1,0 +1,91 @@
+id = "m365-audit"
+name = "Microsoft 365 Unified Audit Log (Exchange, SharePoint, OneDrive, Teams, Purview DLP)"
+category = "SaaS / Collaboration"
+priority = 1
+why = "Business email compromise, mailbox forwarding, mass downloads, external sharing and DLP violations all live here. If the client uses Microsoft 365, this source is non-negotiable."
+
+collect = [
+  ["Exchange admin + mailbox audit", "Inbox rules, Set-Mailbox forwarding, mailbox permissions, MailItemsAccessed (Audit Premium)"],
+  ["SharePoint / OneDrive", "Downloads, deletions, sharing invitations, anonymous links"],
+  ["Teams", "External access, chats, membership changes"],
+  ["Purview DLP", "DlpRuleMatch events across workloads"],
+  ["Power Automate / Power Apps", "Flow creation and changes (via Defender for Cloud Apps)"],
+]
+config = [
+  "Verify unified audit logging is ON (Get-AdminAuditLogConfig | fl UnifiedAuditLogIngestionEnabled).",
+  "Mailbox auditing is on by default - confirm no mailbox has AuditEnabled = False or an audit bypass association.",
+  "MailItemsAccessed requires Purview Audit (Premium) / E5 - without it you cannot reliably investigate mailbox data theft.",
+]
+noise = [
+  "FileAccessed / FilePreviewed are high volume - keep them for investigation, alert only on aggregations.",
+]
+
+[ingest]
+secops = "Office 365 integration (Management Activity API feed), ingestion label OFFICE_365."
+sentinel = "Microsoft 365 (Office 365) connector for OfficeActivity (Exchange, SharePoint, Teams). Defender for Cloud Apps events arrive in CloudAppEvents through the Microsoft Defender XDR connector."
+splunk = "Splunk Add-on for Microsoft Office 365 (Management Activity API), sourcetype o365:management:activity."
+qradar = "Microsoft Office 365 DSM with the Office 365 REST API protocol."
+
+[sizing]
+event_bytes = 1500
+units = [
+  ["1,000 users", 1, 6],
+]
+
+[fields]
+rows = [
+  ["User", "principal.user.userid", "UserId", "user", "username"],
+  ["Operation", "metadata.product_event_type", "Operation", "action / command", "Event Name"],
+  ["Workload", "metadata.product_name", "OfficeWorkload", "vendor_product", "Log Source"],
+  ["Client IP", "principal.ip", "ClientIP", "src", "sourceip"],
+  ["Object", "target.resource.name / target.file.full_path", "OfficeObjectId / SourceFileName", "object / file_name", "Object Name"],
+]
+
+[health]
+secops = '''
+metadata.log_type = "OFFICE_365"
+$workload = metadata.product_name
+match:
+  $workload
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $events desc
+'''
+sentinel = '''
+OfficeActivity
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), Operations = dcount(Operation), LastSeen = max(TimeGenerated) by OfficeWorkload
+| order by OfficeWorkload asc
+'''
+splunk = '''
+index=* sourcetype="o365:management:activity" earliest=-24h
+| stats count AS events dc(Operation) AS operations latest(_time) AS last_seen BY Workload
+'''
+qradar = '''
+SELECT QIDNAME(qid) AS event_name, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Office 365%'
+GROUP BY qid
+ORDER BY events DESC
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "Exchange, SharePoint and OneDrive workloads all appear in the health query.",
+  "Creating a test inbox rule shows up as New-InboxRule within ~30 minutes (the Management API has latency).",
+  "MailItemsAccessed events exist if the tenant has Audit (Premium).",
+]
+
+[detections]
+kql = ["OfficeActivity", "CloudAppEvents"]
+yaral = ["cloud/m365", "email/defender_o365", "cloudapps/mdca"]
+
+[sample]
+format = "OfficeActivity record (JSON, abridged)"
+log = '''
+{"TimeGenerated":"2026-11-20T10:02:51Z","OfficeWorkload":"Exchange","Operation":"New-InboxRule","UserId":"m.lee@example.com",
+ "ClientIP":"198.51.100.24:52144","Parameters":"[{\"Name\":\"DeleteMessage\",\"Value\":\"True\"},{\"Name\":\"SubjectContainsWords\",\"Value\":\"invoice;payment\"}]"}
+'''

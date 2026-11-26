@@ -1,0 +1,9 @@
+tools/kql-validator/bin/
+tools/kql-validator/obj/
+tools/kql-validator/.packages/
+.schemas/
+.health-kql/
+__pycache__/
+*.pyc
+sentinel-kql-detections/
+open-yaral-detections/

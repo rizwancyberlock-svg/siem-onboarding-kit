@@ -1,0 +1,85 @@
+id = "gcp-audit"
+name = "Google Cloud Audit Logs"
+category = "Cloud"
+priority = 2
+why = "Admin Activity and Data Access audit logs for every GCP project: IAM grants, service-account keys, logging sinks, firewall rules and public buckets."
+
+collect = [
+  ["Admin Activity", "Always on, free - all configuration changes"],
+  ["Data Access (selected services)", "IAM Credentials (token generation), Cloud Storage on sensitive buckets, BigQuery"],
+  ["Policy Denied", "Calls denied by VPC Service Controls / org policies"],
+]
+config = [
+  "Create an ORGANIZATION-level aggregated log sink to Pub/Sub (filter on cloudaudit.googleapis.com) so new projects are covered automatically.",
+  "Enable Data Access logs for iamcredentials.googleapis.com and storage.googleapis.com on sensitive projects.",
+  "Google SecOps customers can use the native Google Cloud log ingestion (direct ingestion) instead of Pub/Sub plumbing.",
+]
+noise = [
+  "Data Access logs for all services at org level - very expensive; scope them.",
+]
+
+[ingest]
+secops = "Native Google Cloud ingestion (direct) or Pub/Sub, ingestion label GCP_CLOUDAUDIT."
+sentinel = "Google Cloud Platform Audit Logs connector (Pub/Sub, workload identity) into GCPAuditLogs."
+splunk = "Splunk Add-on for Google Cloud Platform (Pub/Sub input), sourcetype google:gcp:pubsub:message."
+qradar = "Google Cloud Platform audit logs DSM via the Google Cloud Pub/Sub protocol."
+
+[sizing]
+event_bytes = 1500
+units = [
+  ["project (Admin Activity)", 0.1, 2],
+  ["project (incl. selected Data Access)", 2, 30],
+]
+
+[fields]
+rows = [
+  ["Method", "metadata.product_event_type", "MethodName", "protoPayload.methodName", "Event Name"],
+  ["Principal", "principal.user.userid", "PrincipalEmail", "user", "username"],
+  ["Caller IP", "principal.ip", "RequestMetadata.callerIp", "src", "sourceip"],
+  ["Resource", "target.resource.name", "GCPResourceName", "object", "Object Name"],
+]
+
+[health]
+secops = '''
+metadata.log_type = "GCP_CLOUDAUDIT"
+$service = metadata.product_name
+match:
+  $service
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+'''
+sentinel = '''
+GCPAuditLogs
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), Services = dcount(ServiceName), LastSeen = max(TimeGenerated) by ProjectId
+| order by LastSeen asc
+'''
+splunk = '''
+index=* sourcetype="google:gcp:pubsub:message" earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY data.resource.labels.project_id
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Google%'
+GROUP BY logsourceid
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "Every project in the organization appears in the health query.",
+  "SetIamPolicy events contain the policy delta in Request / ServiceData.",
+]
+
+[detections]
+kql = ["GCPAuditLogs"]
+yaral = ["cloud/gcp"]
+
+[sample]
+format = "Cloud Audit Log entry (JSON, abridged)"
+log = '''
+{"protoPayload":{"methodName":"google.iam.admin.v1.CreateServiceAccountKey","authenticationInfo":{"principalEmail":"dev@example.com"},
+ "requestMetadata":{"callerIp":"203.0.113.33"},"resourceName":"projects/-/serviceAccounts/ci-runner@prod-1.iam.gserviceaccount.com"}}
+'''

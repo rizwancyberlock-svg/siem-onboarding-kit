@@ -1,0 +1,92 @@
+id = "linux"
+name = "Linux servers (syslog auth + auditd)"
+category = "Endpoint"
+priority = 2
+why = "Linux runs most internet-facing services and cloud workloads. Authentication logs catch brute force and sudo abuse; auditd execve records catch reverse shells, persistence and crypto miners."
+
+collect = [
+  ["auth / authpriv (syslog)", "sshd logins, sudo, su, useradd / usermod"],
+  ["auditd execve", "Command execution with arguments"],
+  ["auditd file watches", "/etc/passwd, /etc/shadow, /etc/sudoers, ~/.ssh/authorized_keys, cron directories, systemd unit directories"],
+  ["kernel / modules", "insmod / modprobe"],
+]
+config = [
+  "Forward auth and authpriv at minimum (rsyslog: auth,authpriv.* @@collector:514).",
+  "Deploy a curated auditd ruleset (for example the Florian Roth / Neo23x0 auditd rules) with -a always,exit -F arch=b64 -S execve for command visibility.",
+  "Send auditd through audisp-syslog or a collector agent rather than shipping raw audit.log files.",
+  "On cloud VMs, prefer the EDR agent (Defender for Endpoint on Linux, CrowdStrike) for process telemetry and keep syslog for authentication.",
+]
+noise = [
+  "execve from monitoring agents and cron every minute - exclude by auid / exe in the auditd rules.",
+]
+
+[ingest]
+secops = "Bindplane agent or syslog to the SecOps forwarder. Ingestion labels: LINUX for syslog auth, AUDITD for auditd."
+sentinel = "Azure Monitor Agent with a Syslog Data Collection Rule (auth, authpriv, cron facilities) into the Syslog table; auditd via the AMA Syslog path or a custom table. Defender for Endpoint on Linux covers process telemetry in DeviceProcessEvents."
+splunk = "Universal Forwarder with the Splunk Add-on for Unix and Linux (sourcetypes linux_secure, linux_audit)."
+qradar = "Linux OS DSM via syslog; auditd via the Linux OS DSM (audit) or Universal DSM."
+
+[sizing]
+event_bytes = 350
+units = [
+  ["server (auth only)", 0.2, 2],
+  ["server (auth + auditd execve)", 2, 20],
+]
+
+[fields]
+rows = [
+  ["Host", "principal.hostname", "Computer / HostName", "host", "Hostname"],
+  ["User", "principal.user.userid / target.user.userid", "parsed from SyslogMessage", "user", "username"],
+  ["Process", "target.process.command_line", "SyslogMessage (COMMAND=)", "process", "Command"],
+  ["Source IP (ssh)", "principal.ip", "parsed from SyslogMessage", "src", "sourceip"],
+]
+
+[health]
+secops = '''
+(metadata.log_type = "LINUX" or metadata.log_type = "AUDITD")
+$host = principal.hostname
+match:
+  $host
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $last_seen asc
+'''
+sentinel = '''
+Syslog
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), Facilities = make_set(Facility), LastSeen = max(TimeGenerated) by Computer
+| order by LastSeen asc
+'''
+splunk = '''
+index=* (sourcetype=linux_secure OR sourcetype=linux_audit) earliest=-24h
+| stats count AS events values(sourcetype) AS sourcetypes latest(_time) AS last_seen BY host
+| sort last_seen
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Linux%'
+GROUP BY logsourceid
+ORDER BY last_seen ASC
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "A failed ssh login on a test host appears with the source IP parsed.",
+  "sudo commands show COMMAND= with the full command.",
+  "auditd execve events include the full argument list (a0, a1, ...) or a reconstructed command line.",
+]
+
+[detections]
+kql = ["Syslog"]
+yaral = ["linux"]
+
+[sample]
+format = "syslog (authpriv)"
+log = '''
+Nov 20 09:22:41 web-03 sshd[1832]: Failed password for invalid user oracle from 203.0.113.9 port 51522 ssh2
+Nov 20 09:25:02 web-03 sudo:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/bin/bash -i
+'''

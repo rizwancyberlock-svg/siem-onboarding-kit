@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the detection libraries (integration tests and planner)
+        run: |
+          git clone --depth 1 https://github.com/${{ github.repository_owner }}/sentinel-kql-detections.git
+          git clone --depth 1 https://github.com/${{ github.repository_owner }}/open-yaral-detections.git
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate profiles and regenerate docs
+        run: |
+          python kit.py validate
+          python kit.py docs
+          git diff --exit-code -- docs/ || { echo "::error::docs/ is stale - run 'python kit.py docs' and commit"; exit 1; }
+
+      - name: Unit and integration tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Planner smoke test
+        run: |
+          python kit.py plan examples/contoso-inventory.csv \
+            --kql-dir sentinel-kql-detections/detections \
+            --yaral-json open-yaral-detections/docs/rules.json --client CI > /dev/null
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Validate Sentinel health-check KQL with Microsoft's analyzer
+        run: |
+          bash tools/kql-validator/fetch-schemas.sh
+          python kit.py export-kql .health-kql
+          dotnet run --project tools/kql-validator -c Release -- .health-kql .schemas/azure-sentinel/.script/tests/KqlvalidationsTests

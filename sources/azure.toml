@@ -1,0 +1,93 @@
+id = "azure"
+name = "Microsoft Azure (Activity Log + resource logs: Key Vault, Storage, SQL, DevOps)"
+category = "Cloud"
+priority = 1
+why = "The Azure control plane (role assignments, key listing, run commands, exports, logging changes) plus data-plane logs for the services attackers target: Key Vault secrets, storage blobs, SQL and CI/CD."
+
+collect = [
+  ["Activity Log (all categories)", "Every control-plane operation per subscription"],
+  ["Key Vault AuditEvent", "Secret / key / certificate reads, denied requests"],
+  ["Storage StorageRead / Write / Delete", "Blob access, anonymous reads, mass deletion"],
+  ["SQL auditing (SQLSecurityAuditEvents)", "Logins, statements, rows affected"],
+  ["Azure DevOps auditing", "Pipelines, service connections, policy bypass"],
+]
+config = [
+  "Assign the built-in Azure Policy initiative that deploys diagnostic settings at scale (Activity Log to the workspace at management-group level; resource logs per service).",
+  "Key Vault and Storage diagnostic settings are NOT on by default - enable them on every production resource.",
+  "SQL: enable server-level auditing to Log Analytics.",
+  "Azure DevOps: enable auditing streams to Azure Monitor / Event Hub.",
+]
+noise = [
+  "Storage transaction logs on very busy accounts (data lakes) - collect write/delete always, read only for sensitive accounts.",
+]
+
+[ingest]
+secops = "Azure Event Hub feeds: Activity Log (AZURE_ACTIVITY), Key Vault, Storage and SQL diagnostics via their Azure parsers; Azure DevOps via its audit stream."
+sentinel = "Azure Activity connector (AzureActivity); diagnostic settings for Key Vault and SQL (AzureDiagnostics), Storage (StorageBlobLogs), Azure DevOps (AzureDevOpsAuditing)."
+splunk = "Splunk Add-on for Microsoft Cloud Services (Event Hubs: mscs:azure:eventhub) mapped to CIM Change / Authentication."
+qradar = "Microsoft Azure Platform DSM via the Azure Event Hubs protocol."
+
+[sizing]
+event_bytes = 2000
+units = [
+  ["subscription (Activity Log)", 0.3, 5],
+  ["Key Vault (busy)", 1, 20],
+  ["storage account (with read logs)", 5, 200],
+]
+
+[fields]
+rows = [
+  ["Operation", "metadata.product_event_type", "OperationNameValue", "action / object_category", "Event Name"],
+  ["Caller", "principal.user.userid", "Caller", "user", "username"],
+  ["Caller IP", "principal.ip", "CallerIpAddress", "src", "sourceip"],
+  ["Resource", "target.resource.name", "_ResourceId", "object", "Object Name"],
+  ["Status", "security_result.action", "ActivityStatusValue", "status", "Outcome"],
+]
+
+[health]
+secops = '''
+metadata.log_type = "AZURE_ACTIVITY"
+$operation_provider = metadata.product_name
+match:
+  $operation_provider
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+'''
+sentinel = '''
+union withsource = Table AzureActivity, StorageBlobLogs, AzureDevOpsAuditing,
+    (AzureDiagnostics | where ResourceProvider in ("MICROSOFT.KEYVAULT", "MICROSOFT.SQL"))
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), LastSeen = max(TimeGenerated) by Table
+| order by Table asc
+'''
+splunk = '''
+index=* sourcetype=mscs:azure:eventhub earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY category
+'''
+qradar = '''
+SELECT QIDNAME(qid) AS operation, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Azure%'
+GROUP BY qid
+ORDER BY events DESC
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "Every subscription appears in AzureActivity (SubscriptionId) - check against the subscription inventory.",
+  "Key Vault AuditEvent arrives for every production vault.",
+  "Properties_d.requestbody is present on write operations (several detections parse it).",
+]
+
+[detections]
+kql = ["AzureActivity", "AzureDiagnostics", "StorageBlobLogs", "AzureDevOpsAuditing"]
+yaral = ["cloud/azure", "database/azure_sql"]
+
+[sample]
+format = "AzureActivity record (JSON, abridged)"
+log = '''
+{"TimeGenerated":"2026-11-20T01:03:44Z","OperationNameValue":"MICROSOFT.STORAGE/STORAGEACCOUNTS/LISTKEYS/ACTION","ActivityStatusValue":"Success",
+ "Caller":"j.doe@example.com","CallerIpAddress":"203.0.113.15","_ResourceId":"/subscriptions/.../storageAccounts/prodfinance01"}
+'''

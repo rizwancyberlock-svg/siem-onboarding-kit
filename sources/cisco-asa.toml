@@ -1,0 +1,88 @@
+id = "cisco-asa"
+name = "Cisco ASA / Firepower Threat Defense"
+category = "Network"
+priority = 2
+why = "Perimeter connections, AnyConnect VPN authentication, admin commands and threat-detection events from one of the most widely deployed firewalls."
+
+collect = [
+  ["302013-302016 / 106023", "Connection built / teardown, ACL deny"],
+  ["113004 / 113005 / 113015", "AAA authentication success / failure"],
+  ["722022-722051 / 716001", "AnyConnect / WebVPN sessions"],
+  ["111008 / 111010 / 502103", "Commands executed, config changes, privilege changes"],
+  ["733100-733102", "Threat detection (rate exceeded, scanning)"],
+]
+config = [
+  "logging enable; logging timestamp; logging host <iface> <collector> tcp/1470 (TCP for reliability); logging trap informational.",
+  "Use 'logging device-id hostname' so every message identifies the firewall.",
+  "Enable 'threat-detection basic-threat' and 'threat-detection scanning-threat'.",
+]
+noise = [
+  "302020/302021 (ICMP built/teardown) and 305011/305012 (NAT translations) - disable with 'no logging message <id>' if volume hurts.",
+]
+
+[ingest]
+secops = "Syslog to Bindplane / SecOps forwarder, ingestion label CISCO_ASA_FIREWALL (FTD: CISCO_FIREPOWER_FIREWALL)."
+sentinel = "Cisco ASA/FTD via AMA connector into CommonSecurityLog."
+splunk = "Splunk Add-on for Cisco ASA (sourcetype cisco:asa); FTD via eStreamer / Cisco Secure Firewall app."
+qradar = "Cisco Adaptive Security Appliance (ASA) DSM via syslog."
+
+[sizing]
+event_bytes = 300
+units = [
+  ["firewall per 1,000 users", 80, 800],
+]
+
+[fields]
+rows = [
+  ["Message id", "metadata.product_event_type", "DeviceEventClassID", "message_id", "Event Name"],
+  ["Source / destination", "principal.ip / target.ip", "SourceIP / DestinationIP", "src / dest", "sourceip / destinationip"],
+  ["User (VPN / AAA)", "target.user.userid", "DestinationUserName", "user", "username"],
+  ["Action", "security_result.action", "DeviceAction", "action", "Event Name"],
+]
+
+[health]
+secops = '''
+metadata.log_type = "CISCO_ASA_FIREWALL"
+$id = metadata.product_event_type
+match:
+  $id
+outcome:
+  $events = count(metadata.id)
+order:
+  $events desc
+limit:
+  25
+'''
+sentinel = '''
+CommonSecurityLog
+| where TimeGenerated > ago(24h)
+| where DeviceVendor == "Cisco" and DeviceProduct has_any ("ASA", "Firepower", "FTD")
+| summarize Events = count(), MessageIds = dcount(DeviceEventClassID), LastSeen = max(TimeGenerated) by Computer
+'''
+splunk = '''
+index=* sourcetype=cisco:asa earliest=-24h
+| stats count AS events dc(message_id) AS message_ids latest(_time) AS last_seen BY host
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Adaptive Security%'
+GROUP BY logsourceid
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "113015 (AAA reject) appears after a test VPN login failure.",
+  "Messages carry the device hostname, not just an IP.",
+]
+
+[detections]
+kql = ["CommonSecurityLog"]
+yaral = ["network/cisco_asa", "network/generic"]
+
+[sample]
+format = "Cisco ASA syslog"
+log = '''
+<166>Nov 20 2026 09:40:12 ASA-EDGE-01 : %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : server = 10.0.0.5 : user = svc_backup : user IP = 203.0.113.50
+'''

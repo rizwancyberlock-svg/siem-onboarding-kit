@@ -1,0 +1,92 @@
+id = "ibm-guardium"
+name = "IBM Guardium Data Protection (Database Activity Monitoring)"
+category = "Data security"
+priority = 2
+why = "Sees the SQL that network tools never will: bulk reads of sensitive tables, privilege grants, destructive statements, OS-command execution from the database, and application accounts used from interactive tools."
+
+collect = [
+  ["Policy violations (alerts)", "Rule name, severity, DB user, client IP, SQL"],
+  ["Session / SQL activity (scoped)", "Full SQL for sensitive objects and privileged users only"],
+  ["Failed logins and exceptions", "Database authentication failures, SQL errors"],
+  ["Guardium system events", "S-TAP down, policy uninstalled, audit configuration changes"],
+]
+config = [
+  "Build a Guardium policy with: (1) access rules for sensitive object groups and privileged users that LOG FULL DETAILS, (2) exception rules for failed logins, (3) alerting rules for DDL/DCL, xp_cmdshell and mass selects.",
+  "Configure remote syslog (Setup > Tools and Views > Alerters / Remote Log, or 'store remotelog' CLI) in CEF or LEEF to the collector.",
+  "Do NOT forward all database traffic - scope to sensitive data and privileged activity, or the SIEM bill will exceed the Guardium bill.",
+  "Monitor S-TAP health: a stopped S-TAP silently ends all database visibility.",
+]
+noise = [
+  "Application service accounts running thousands of identical SELECTs - summarize in Guardium (reports) instead of forwarding each statement.",
+]
+
+[ingest]
+secops = "Syslog (CEF/LEEF) via Bindplane with the Guardium parser (verify the Guardium ingestion label in supported log types; a custom parser is often needed for full SQL fields - see open-yaral-detections docs/FIELD_MAPPING.md)."
+sentinel = "Syslog / CEF via AMA into CommonSecurityLog or Syslog; parse with a KQL function (DeviceProduct contains 'Guardium')."
+splunk = "IBM Guardium App / TA for Splunk via syslog."
+qradar = "IBM Guardium DSM (native LEEF integration) - the smoothest path; Guardium and QRadar integrate out of the box."
+
+[sizing]
+event_bytes = 900
+units = [
+  ["database server (scoped policy)", 1, 30],
+  ["database server (full SQL logging)", 50, 2000],
+]
+
+[fields]
+rows = [
+  ["DB user", "principal.user.userid", "parsed: DBUser", "user", "username"],
+  ["Client IP / program", "principal.ip / labels[\"Source Program\"]", "parsed: ClientIP / SourceProgram", "src / app", "sourceip / Application"],
+  ["SQL / verb", "labels[\"SQL\"] / labels[\"SQL Verb\"]", "parsed: SQL / Verb", "query / command", "SQL / Verb"],
+  ["Object", "target.resource.name", "parsed: ObjectName", "object", "Object Name"],
+  ["Policy rule", "security_result.rule_name", "parsed: RuleName", "signature", "Event Name"],
+]
+
+[health]
+secops = '''
+metadata.product_name = /guardium/ nocase
+$server = target.hostname
+match:
+  $server
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $last_seen asc
+'''
+sentinel = '''
+CommonSecurityLog
+| where TimeGenerated > ago(24h)
+| where DeviceProduct has "Guardium" or DeviceVendor has "IBM"
+| summarize Events = count(), Rules = dcount(Activity), LastSeen = max(TimeGenerated) by Computer, DeviceProduct
+'''
+splunk = '''
+index=* sourcetype=*guardium* earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY host
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, QIDNAME(qid) AS event_name, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Guardium%'
+GROUP BY logsourceid, qid
+ORDER BY events DESC
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "Every monitored database server appears (no silent S-TAP).",
+  "Policy violation events carry the SQL text and DB user.",
+  "A test 'GRANT ... TO' on a lab database produces an alert in the SIEM.",
+]
+
+[detections]
+kql = []
+yaral = ["database/guardium"]
+
+[sample]
+format = "Guardium policy violation (LEEF, abridged)"
+log = '''
+LEEF:1.0|IBM|Guardium|11.5|Policy Violation|ruleDesc=Bulk select on PII|usrName=app_crm|src=10.40.2.15|dst=10.40.9.20|dbName=CRMPROD|
+srcProgram=SQL Developer|sqlString=SELECT * FROM CUSTOMERS|severity=HIGH
+'''

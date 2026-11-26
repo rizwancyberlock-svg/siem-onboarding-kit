@@ -1,0 +1,16 @@
+source_id,unit,count,notes
+# One row per log source and unit type. source_id must match a file in sources/ (e.g. windows-security, entra-id, fortigate).
+# unit: a word from the unit names in that source's guide (e.g. "domain controller", "member server", "device", "1,000 users").
+# count: number of units (for per-1,000-user units, 2.5 = 2,500 users). Lines starting with # are ignored.
+windows-security,domain controller,0,
+windows-security,member server,0,
+defender-for-endpoint,device,0,
+entra-id,interactive,0,
+m365-audit,users,0,
+defender-for-office365,mailboxes,0,
+fortigate,utm,0,
+dns,query,0,
+azure,subscription,0,
+aws-cloudtrail,light,0,
+linux,auth only,0,
+pam,vault,0,

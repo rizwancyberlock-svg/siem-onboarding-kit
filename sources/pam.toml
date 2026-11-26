@@ -1,0 +1,89 @@
+id = "pam"
+name = "Privileged Access Management (CyberArk, ARCON)"
+category = "Identity"
+priority = 1
+why = "The vault holds the keys to the kingdom. Vault logins, password retrievals, safe and policy changes and session-recording health tell you whether privileged access is being abused - and the PAM jump hosts are the baseline for detecting PAM bypass."
+
+collect = [
+  ["Vault / PVWA authentication", "Logins and failures, including built-in Administrator / Master"],
+  ["Credential retrieval", "Retrieve / view / show password events (CyberArk message 295)"],
+  ["Safe, member and policy changes", "Permissions, master policy, platform changes"],
+  ["Session management (PSM / ARCON sessions)", "Session start / end, recording status"],
+]
+config = [
+  "CyberArk: configure the Vault's SIEM integration in DBParm.ini (SyslogServerIP, SyslogMessageCodeFilter, SyslogTranslatorFile = Syslog\\Arcsight.sef or the CEF translator) and send over TCP/TLS.",
+  "ARCON: enable syslog export of audit and session logs from the ARCON PAM server.",
+  "Create the SIEM reference list / watchlist of PAM jump-server subnets - the 'PAM bypass' detection compares admin logons against it.",
+]
+noise = [
+  "CPM verify / reconcile operations (automated) - keep them, but exclude the CPM service account in user-behaviour rules.",
+]
+
+[ingest]
+secops = "Syslog via Bindplane with the CyberArk parser (verify the CyberArk / ARCON ingestion labels; ARCON usually needs a custom parser)."
+sentinel = "CyberArk Enterprise Password Vault (EPV) Events via AMA (CEF into CommonSecurityLog); ARCON via Syslog / CEF with a parser function."
+splunk = "Splunk Add-on for CyberArk (cyberark:epv:cef); ARCON via syslog TA."
+qradar = "CyberArk Vault DSM; ARCON via Universal DSM or vendor-supplied DSM."
+
+[sizing]
+event_bytes = 600
+units = [
+  ["vault / PAM server", 0.5, 10],
+]
+
+[fields]
+rows = [
+  ["Vault user", "principal.user.userid", "SourceUserName", "user", "username"],
+  ["Target account", "target.user.userid", "DestinationUserName", "dest_user", "Target Username"],
+  ["Safe / target system", "target.resource.name", "parsed: Safe / DeviceCustomString", "object", "Object Name"],
+  ["Action / message id", "metadata.product_event_type", "DeviceEventClassID / Activity", "signature_id", "Event Name"],
+]
+
+[health]
+secops = '''
+metadata.vendor_name = /cyber-?ark|arcon/ nocase
+$action = metadata.product_event_type
+match:
+  $action
+outcome:
+  $events = count(metadata.id)
+order:
+  $events desc
+limit:
+  25
+'''
+sentinel = '''
+CommonSecurityLog
+| where TimeGenerated > ago(24h)
+| where DeviceVendor has_any ("Cyber-Ark", "CyberArk", "ARCON")
+| summarize Events = count(), Actions = dcount(DeviceEventClassID), LastSeen = max(TimeGenerated) by DeviceVendor, DeviceProduct
+'''
+splunk = '''
+index=* (sourcetype="cyberark:epv:cef" OR sourcetype=*arcon*) earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY sourcetype
+'''
+qradar = '''
+SELECT QIDNAME(qid) AS event_name, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%CyberArk%' OR LOGSOURCETYPENAME(devicetype) ILIKE '%ARCON%'
+GROUP BY qid
+ORDER BY events DESC
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "A test password retrieval shows the vault user AND the target account.",
+  "PSM session start / end events arrive with the target system.",
+  "The PAM jump-host list in the SIEM matches the actual PSM / ARCON servers.",
+]
+
+[detections]
+kql = []
+yaral = ["pam/cyberark", "pam/arcon", "pam/generic"]
+
+[sample]
+format = "CyberArk Vault CEF (abridged)"
+log = '''
+CEF:0|Cyber-Ark|Vault|13.2|295|Retrieve password|5|suser=jdoe duser=Administrator dhost=SRV-DB-01 cs2=Windows-Domain-Admins cs2Label=Safe Name shost=10.10.1.25
+'''

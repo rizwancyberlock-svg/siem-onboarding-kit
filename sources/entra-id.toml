@@ -1,0 +1,96 @@
+id = "entra-id"
+name = "Microsoft Entra ID (sign-in, audit, ID Protection)"
+category = "Identity"
+priority = 1
+why = "Identity is the new perimeter: password spraying, MFA fatigue, token theft, consent phishing, role assignments and federation backdoors are all only visible here."
+
+collect = [
+  ["SignInLogs", "Interactive user sign-ins"],
+  ["NonInteractiveUserSignInLogs", "Token refreshes and background sign-ins (token replay hunting)"],
+  ["ServicePrincipalSignInLogs / ManagedIdentitySignInLogs", "Workload identity sign-ins"],
+  ["AuditLogs", "Directory changes: roles, apps, consent, CA policies, domains, users, groups"],
+  ["RiskyUsers / UserRiskEvents", "ID Protection detections (requires Entra ID P2)"],
+]
+config = [
+  "Create an Entra diagnostic setting (Entra admin center > Monitoring > Diagnostic settings) that sends all the categories above to your Log Analytics workspace / Event Hub.",
+  "Licensing: sign-in logs need Entra ID P1/P2; ID Protection risk events need P2.",
+  "Retain at least 90 days; many investigations start weeks after the initial access.",
+  "Block legacy authentication with Conditional Access - the detections then become clean signals instead of noise.",
+]
+noise = [
+  "NonInteractiveUserSignInLogs is large; keep it, but don't alert on it directly - use it for correlation and hunting.",
+]
+
+[ingest]
+secops = "Azure AD / Entra integration via Azure Event Hubs (diagnostic setting to an Event Hub, SecOps feed of type Azure Event Hub). Ingestion labels: AZURE_AD (sign-ins) and AZURE_AD_AUDIT (audit)."
+sentinel = "Microsoft Entra ID data connector (diagnostic settings): SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs, AuditLogs; Microsoft Entra ID Protection connector for AADUserRiskEvents / AADRiskyUsers."
+splunk = "Splunk Add-on for Microsoft Cloud Services (Event Hub input) or Splunk Add-on for Microsoft Azure (Graph API inputs for sign-ins and directory audits)."
+qradar = "Microsoft Azure Platform DSM with the Microsoft Azure Event Hubs protocol (sign-in and audit categories)."
+
+[sizing]
+event_bytes = 4500
+units = [
+  ["1,000 users (interactive + audit)", 0.5, 3],
+  ["1,000 users (incl. non-interactive)", 2, 12],
+]
+
+[fields]
+rows = [
+  ["User", "target.user.userid / principal.user.userid", "UserPrincipalName", "user", "username"],
+  ["Source IP", "principal.ip", "IPAddress", "src", "sourceip"],
+  ["Result code", "security_result.description / action", "ResultType (\"0\" = success)", "action / signature_id", "Event Name / Outcome"],
+  ["Application", "target.application", "AppDisplayName", "app", "Application"],
+  ["Location", "principal.location.country_or_region", "Location", "src_country", "Source Geographic Location"],
+  ["Audit operation", "metadata.product_event_type", "OperationName", "command / action", "Event Name"],
+]
+
+[health]
+secops = '''
+metadata.product_name = /azure ad|entra/ nocase
+$type = metadata.event_type
+match:
+  $type
+outcome:
+  $events = count(metadata.id)
+  $users = count_distinct(target.user.userid)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $events desc
+'''
+sentinel = '''
+union withsource = Table SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AuditLogs, AADUserRiskEvents
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), LastSeen = max(TimeGenerated) by Table
+| order by Table asc
+'''
+splunk = '''
+index=* (sourcetype="azure:aad:signin" OR sourcetype="azure:aad:audit" OR sourcetype="mscs:azure:eventhub") earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY sourcetype
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, QIDNAME(qid) AS event_name, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Azure%'
+GROUP BY logsourceid, qid
+ORDER BY events DESC
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "SigninLogs contains both successes (ResultType 0) and failures, and Location is populated.",
+  "AuditLogs shows 'Add member to role' events when you test a PIM activation.",
+  "AADUserRiskEvents receives data (needs P2) - otherwise token-theft detections stay silent.",
+]
+
+[detections]
+kql = ["SigninLogs", "AuditLogs", "AADServicePrincipalSignInLogs", "AADUserRiskEvents", "AADNonInteractiveUserSignInLogs", "AADManagedIdentitySignInLogs"]
+yaral = ["cloud/entra_id", "identity"]
+
+[sample]
+format = "SigninLogs record (JSON, abridged)"
+log = '''
+{"TimeGenerated":"2026-11-20T03:12:09Z","UserPrincipalName":"r.patel@example.com","IPAddress":"203.0.113.77","ResultType":"50126",
+ "ResultDescription":"Invalid username or password.","AppDisplayName":"Office 365 Exchange Online","ClientAppUsed":"Browser",
+ "Location":"NL","ConditionalAccessStatus":"notApplied","IsInteractive":true}
+'''

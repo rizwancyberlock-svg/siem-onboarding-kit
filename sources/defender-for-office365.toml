@@ -1,0 +1,89 @@
+id = "defender-for-office365"
+name = "Microsoft Defender for Office 365 (email and URL telemetry)"
+category = "Email"
+priority = 1
+why = "Email is still the #1 initial-access vector. These tables tell you what was delivered, what was clicked, and whether post-delivery remediation (ZAP) actually worked."
+
+collect = [
+  ["EmailEvents", "Every message with direction, verdict, delivery action and authentication (SPF/DKIM/DMARC)"],
+  ["EmailAttachmentInfo", "Attachment names, types, hashes and verdicts"],
+  ["EmailUrlInfo", "URLs in messages"],
+  ["EmailPostDeliveryEvents", "ZAP and manual remediation results"],
+  ["UrlClickEvents", "Safe Links clicks, including click-throughs past warnings"],
+]
+config = [
+  "Requires Defender for Office 365 Plan 2 (or E5) for the advanced-hunting email tables.",
+  "Enable Safe Links click tracking and Safe Attachments; keep 'Do not let users click through' on for production.",
+  "Review tenant allow/block lists monthly - overrides are the main reason phish gets delivered.",
+]
+noise = [
+  "Inbound spam and bulk mail dominate EmailEvents; filter on ThreatTypes and DeliveryAction in detections, not at ingestion.",
+]
+
+[ingest]
+secops = "Microsoft Defender XDR / Graph integration for email alerts and events (EMAIL_TRANSACTION in UDM). Verify available ingestion labels for MDO email events in your tenant; alert-level integration is the most common."
+sentinel = "Microsoft Defender XDR connector: stream EmailEvents, EmailAttachmentInfo, EmailUrlInfo, EmailPostDeliveryEvents and UrlClickEvents."
+splunk = "Splunk Add-on for Microsoft Security (alerts) plus Event Hubs streaming of the email advanced-hunting tables."
+qradar = "Microsoft 365 Defender DSM (alerts); advanced-hunting email tables via Azure Event Hubs."
+
+[sizing]
+event_bytes = 1800
+units = [
+  ["1,000 mailboxes", 0.8, 4],
+]
+
+[fields]
+rows = [
+  ["Sender", "network.email.from", "SenderFromAddress", "src_user", "Sender"],
+  ["Recipient", "network.email.to", "RecipientEmailAddress", "recipient", "Recipient"],
+  ["Verdict", "security_result.category", "ThreatTypes", "signature", "Threat Name"],
+  ["Delivery", "security_result.action", "DeliveryAction / DeliveryLocation", "action", "Outcome"],
+  ["Attachment", "about.file.full_path / sha256", "FileName / SHA256", "file_name / file_hash", "Filename / SHA256 Hash"],
+]
+
+[health]
+secops = '''
+metadata.event_type = "EMAIL_TRANSACTION"
+$product = metadata.product_name
+match:
+  $product
+outcome:
+  $messages = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+'''
+sentinel = '''
+union withsource = Table EmailEvents, EmailAttachmentInfo, EmailUrlInfo, EmailPostDeliveryEvents, UrlClickEvents
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), LastSeen = max(TimeGenerated) by Table
+| order by Table asc
+'''
+splunk = '''
+index=* sourcetype="ms365:defender:*" (EmailDirection=* OR NetworkMessageId=*) earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY sourcetype
+'''
+qradar = '''
+SELECT QIDNAME(qid) AS event_name, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Defender%' AND QIDNAME(qid) ILIKE '%mail%'
+GROUP BY qid
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "EmailEvents shows Inbound, Outbound and Intra-org directions.",
+  "AuthenticationDetails contains SPF / DKIM / DMARC results.",
+  "Sending a test EICAR-in-zip to a test mailbox produces a malware verdict.",
+]
+
+[detections]
+kql = ["EmailEvents", "EmailAttachmentInfo", "EmailPostDeliveryEvents", "UrlClickEvents", "EmailUrlInfo"]
+yaral = ["email/defender_o365"]
+
+[sample]
+format = "EmailEvents row (JSON, abridged)"
+log = '''
+{"Timestamp":"2026-11-20T08:41:17Z","SenderFromAddress":"billing@examp1e-payments.com","RecipientEmailAddress":"ap@example.com",
+ "Subject":"Overdue invoice 4471","EmailDirection":"Inbound","ThreatTypes":"Phish","DeliveryAction":"Delivered",
+ "DeliveryLocation":"Inbox/folder","AuthenticationDetails":"{\"SPF\":\"pass\",\"DKIM\":\"none\",\"DMARC\":\"none\"}"}
+'''

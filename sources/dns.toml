@@ -1,0 +1,81 @@
+id = "dns"
+name = "DNS (Windows DNS, Cisco Umbrella, Infoblox, Zscaler)"
+category = "Network"
+priority = 1
+why = "Every C2 channel, DGA, DNS tunnel and phishing click starts with a DNS lookup. Protective DNS (Umbrella) adds verdicts; resolver logs add the full picture."
+
+collect = [
+  ["Query logs", "Client IP, query name, type, response code"],
+  ["Protective DNS verdicts", "Blocked categories (malware, C2, phishing, newly seen domains, DNS tunneling)"],
+]
+config = [
+  "Windows DNS: enable analytical / debug query logging via the Windows DNS Events via AMA connector (Sentinel) or the DNS debug log / ETW (other SIEMs).",
+  "Cisco Umbrella: export DNS logs to the Cisco-managed or your own S3 bucket and pull from there.",
+  "Make sure the logs keep the REAL client IP - logging only the DNS forwarder hides every infected host.",
+]
+noise = [
+  "Internal AD SRV / SOA lookups and reverse lookups dominate volume - filter at the collector if needed.",
+]
+
+[ingest]
+secops = "Windows DNS via Bindplane (ingestion label WINDOWS_DNS); Cisco Umbrella via S3 feed (CISCO_UMBRELLA_DNS); Infoblox via syslog (INFOBLOX_DNS)."
+sentinel = "Windows DNS Events via AMA (ASimDnsActivityLogs), Cisco Umbrella connector, Infoblox connector - all normalized through the ASIM DNS parser (_Im_Dns)."
+splunk = "Splunk Add-on for Microsoft DNS / Cisco Umbrella add-on / Infoblox add-on, CIM Network_Resolution data model."
+qradar = "Microsoft DNS Debug DSM, Cisco Umbrella DSM (Amazon S3 protocol), Infoblox NIOS DSM."
+
+[sizing]
+event_bytes = 300
+units = [
+  ["1,000 users (query logs)", 60, 250],
+  ["1,000 users (Umbrella blocks only)", 0.5, 5],
+]
+
+[fields]
+rows = [
+  ["Client", "principal.ip / principal.hostname", "SrcIpAddr", "src", "sourceip"],
+  ["Query", "network.dns.questions.name", "DnsQuery", "query", "DNS Query"],
+  ["Response code", "network.dns.response_code", "DnsResponseCodeName", "reply_code", "Response Code"],
+  ["Category / verdict", "security_result.category_details", "ThreatCategory / EventResultDetails", "category", "Category"],
+]
+
+[health]
+secops = '''
+metadata.event_type = "NETWORK_DNS"
+$product = metadata.product_name
+match:
+  $product
+outcome:
+  $queries = count(metadata.id)
+  $clients = count_distinct(principal.ip)
+  $last_seen = max(metadata.event_timestamp.seconds)
+'''
+sentinel = '''
+_Im_Dns(starttime = ago(24h))
+| summarize Queries = count(), Clients = dcount(SrcIpAddr), LastSeen = max(TimeGenerated) by EventProduct
+'''
+splunk = '''
+| tstats count dc(DNS.src) AS clients latest(_time) AS last_seen FROM datamodel=Network_Resolution WHERE earliest=-24h BY DNS.vendor_product
+'''
+qradar = '''
+SELECT LOGSOURCETYPENAME(devicetype) AS source_type, COUNT(*) AS queries, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%DNS%' OR LOGSOURCETYPENAME(devicetype) ILIKE '%Umbrella%'
+GROUP BY devicetype
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "Clients count is in the same order as the number of endpoints (not 2-3 forwarders).",
+  "NXDOMAIN responses are present (DGA detection depends on response codes).",
+]
+
+[detections]
+kql = ["_Im_Dns"]
+yaral = ["network/cisco_umbrella", "network/generic"]
+
+[sample]
+format = "Cisco Umbrella DNS log (CSV)"
+log = '''
+"2026-11-20 09:50:03","WS-0142","WS-0142","10.20.5.44","198.51.100.10","Blocked","1 (A)","NOERROR","x7k2q9zt0vbn4m1lp8rc.example-c2.net.","Malware,Command and Control"
+'''

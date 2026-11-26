@@ -1,0 +1,17 @@
+source_id,unit,count,notes
+# Example: fictitious 2,500-user hybrid enterprise (Microsoft 365 E5, Azure + AWS, FortiGate, Guardium, CyberArk, Luna HSM)
+windows-security,domain controller,4,2 sites
+windows-security,member server,150,Tier-1 servers
+defender-for-endpoint,device,2600,workstations + servers
+entra-id,interactive,2.5,"2,500 users"
+m365-audit,users,2.5,"2,500 users"
+defender-for-office365,mailboxes,2.5,"2,500 mailboxes"
+defender-xdr-alerts,users,2.5,MDI + MDCA + Defender for Cloud
+fortigate,utm,2.5,HQ + branch firewalls (UTM + denied only)
+dns,query,2.5,Windows DNS via AMA
+azure,subscription,6,
+aws-cloudtrail,light,3,
+linux,auth only,40,web and app servers
+pam,vault,2,CyberArk primary + DR
+ibm-guardium,scoped,4,4 production DB servers
+hsm-kms,appliance,2,Luna HA pair

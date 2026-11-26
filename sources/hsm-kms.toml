@@ -1,0 +1,84 @@
+id = "hsm-kms"
+name = "HSM and key management (Thales Luna Network HSM, Thales CipherTrust Manager)"
+category = "Data security"
+priority = 2
+why = "Signing, TLS, payment and database-encryption keys live here. Partition login failures, key export / wrap, partition deletion, zeroize and audit changes are rare, high-impact events that almost nobody monitors."
+
+collect = [
+  ["Luna audit log", "Partition / role logins (C_Login), key generation, wrap / unwrap / export, partition create / delete, zeroize, audit config changes"],
+  ["Luna appliance syslog", "Admin (lunash) logins, NTLS client registration, service events"],
+  ["CipherTrust Manager audit", "Admin logins, key create / destroy / export, user and group changes, syslog configuration"],
+]
+config = [
+  "Luna: 'audit config' to select event categories (access, key management, admin) and 'syslog remotehost add' to forward over TCP; keep signed audit logs on the HSM for forensic integrity.",
+  "CipherTrust Manager: Admin settings > Syslog connection to the collector (CEF / RFC5424).",
+  "Synchronize HSM time with NTP - HSM audit timestamps are used as evidence.",
+  "Document the expected clients (NTLS registered clients) so unknown-client alerts are meaningful.",
+]
+noise = [
+  "High-volume crypto operations (sign / encrypt) from application clients - log them on the HSM, forward only failures and administrative operations.",
+]
+
+[ingest]
+secops = "Syslog via Bindplane; Luna and CipherTrust usually need a custom parser (map fields as described in open-yaral-detections docs/FIELD_MAPPING.md)."
+sentinel = "Syslog via AMA into Syslog (Luna) or CEF into CommonSecurityLog (CipherTrust Manager), with a KQL parser function."
+splunk = "Syslog inputs with custom sourcetypes (thales:luna, thales:ciphertrust) and field extractions."
+qradar = "Universal DSM with custom properties, or vendor-supplied DSM where available."
+
+[sizing]
+event_bytes = 400
+units = [
+  ["HSM appliance / CipherTrust node (admin + failures)", 0.05, 2],
+]
+
+[fields]
+rows = [
+  ["Client / admin", "principal.ip / principal.user.userid", "parsed: client / user", "src / user", "sourceip / username"],
+  ["Partition / key", "target.resource.name", "parsed: partition / key label", "object", "Object Name"],
+  ["Operation", "metadata.product_event_type / description", "parsed: operation", "action", "Event Name"],
+  ["Result", "security_result.action", "parsed: result code (CKR_*)", "result", "Outcome"],
+]
+
+[health]
+secops = '''
+metadata.product_name = /luna|ciphertrust|keysecure/ nocase
+$product = metadata.product_name
+match:
+  $product
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+'''
+sentinel = '''
+Syslog
+| where TimeGenerated > ago(24h)
+| where ProcessName has_any ("luna", "hsm", "ciphertrust", "keysecure") or SyslogMessage has_any ("C_Login", "CKR_", "partition", "ciphertrust")
+| summarize Events = count(), LastSeen = max(TimeGenerated) by Computer, ProcessName
+'''
+splunk = '''
+index=* (sourcetype="thales:luna" OR sourcetype="thales:ciphertrust") earliest=-24h
+| stats count AS events latest(_time) AS last_seen BY host, sourcetype
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCENAME(logsourceid) ILIKE '%luna%' OR LOGSOURCENAME(logsourceid) ILIKE '%ciphertrust%'
+GROUP BY logsourceid
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "A deliberate wrong partition PIN on a lab client produces a login-failure event with the client IP.",
+  "Audit configuration changes on the HSM are themselves logged and forwarded.",
+]
+
+[detections]
+kql = []
+yaral = ["hsm/thales_luna", "hsm/ciphertrust"]
+
+[sample]
+format = "Luna HSM audit via syslog (abridged)"
+log = '''
+Nov 20 10:12:44 luna-hsm-01 hsm_audit: client=10.30.4.18 partition=PAYMENTS role=CryptoOfficer op=C_Login result=CKR_PIN_INCORRECT
+'''

@@ -1,0 +1,82 @@
+id = "sentinelone"
+name = "SentinelOne Singularity (threats, activities)"
+category = "Endpoint"
+priority = 2
+why = "SentinelOne threat verdicts with mitigation status, and management activities such as agent uninstall or anti-tamper changes."
+
+collect = [
+  ["Threats", "Threat name, classification, confidence, mitigation status"],
+  ["Activities", "Agent disabled / uninstalled, policy changes, console logins"],
+  ["Deep Visibility (optional)", "Raw telemetry via Cloud Funnel / data lake export"],
+]
+config = [
+  "Create a service user / API token with read access to threats and activities.",
+  "Pull threats and activities via the Management API (or syslog integration from the console).",
+  "Alert on any 'not mitigated' threat and on anti-tamper / agent-disable activities.",
+]
+noise = [
+  "Suspicious-classification threats from PUA / adware - tune within S1 policies.",
+]
+
+[ingest]
+secops = "SentinelOne integration (API feed / Cloud Funnel). Verify the SentinelOne ingestion labels in your tenant's supported log types."
+sentinel = "SentinelOne connector (API-based) into SentinelOne_CL / ASIM; alerts can also be sent through the Microsoft Graph security connector."
+splunk = "SentinelOne App for Splunk (API inputs)."
+qradar = "SentinelOne DSM (syslog / API)."
+
+[sizing]
+event_bytes = 2000
+units = [
+  ["endpoint (threats + activities)", 0.0005, 0.01],
+]
+
+[fields]
+rows = [
+  ["Host", "principal.hostname", "computerName", "dest", "Hostname"],
+  ["Threat", "security_result.threat_name", "threatName", "signature", "Threat Name"],
+  ["Mitigation", "security_result.action", "mitigationStatus", "action", "Outcome"],
+]
+
+[health]
+secops = '''
+metadata.vendor_name = /sentinel ?one/ nocase
+$type = metadata.event_type
+match:
+  $type
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+'''
+sentinel = '''
+SecurityAlert
+| where TimeGenerated > ago(7d)
+| where ProductName has "SentinelOne" or ProviderName has "SentinelOne"
+| summarize Alerts = count(), LastSeen = max(TimeGenerated) by AlertSeverity
+'''
+splunk = '''
+index=* sourcetype="sentinelone:channel:*" earliest=-7d
+| stats count AS events latest(_time) AS last_seen BY sourcetype
+'''
+qradar = '''
+SELECT QIDNAME(qid) AS event_name, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%SentinelOne%'
+GROUP BY qid
+LAST 7 DAYS
+'''
+
+[quality]
+checks = [
+  "Mitigation status (mitigated / not mitigated) is parsed - the 'threat not mitigated' detection depends on it.",
+]
+
+[detections]
+kql = []
+yaral = ["edr/sentinelone", "edr/generic"]
+
+[sample]
+format = "SentinelOne threat (JSON, abridged)"
+log = '''
+{"threatInfo":{"threatName":"Rclone.exe","classification":"Infostealer","confidenceLevel":"malicious","mitigationStatus":"not_mitigated"},
+ "agentRealtimeInfo":{"agentComputerName":"FS-02"}}
+'''

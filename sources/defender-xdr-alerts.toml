@@ -1,0 +1,89 @@
+id = "defender-xdr-alerts"
+name = "Microsoft Defender XDR alerts (Cloud Apps, Identity, Cloud, Endpoint)"
+category = "Security alerts"
+priority = 2
+why = "Brings Microsoft's own detections - Defender for Identity (DCSync, forged tickets), Defender for Cloud (workload threats), Defender for Cloud Apps (SaaS anomalies) - into the SOC queue next to your custom rules, plus CloudAppEvents and LDAP query telemetry for your own detections."
+
+collect = [
+  ["SecurityAlert / AlertInfo / AlertEvidence", "Alerts from all Defender products with entities"],
+  ["CloudAppEvents", "Defender for Cloud Apps activity across connected SaaS apps"],
+  ["IdentityLogonEvents / IdentityQueryEvents / IdentityDirectoryEvents", "Defender for Identity telemetry from domain controllers"],
+]
+config = [
+  "Install Defender for Identity sensors on every DC, AD FS and AD CS server.",
+  "Connect apps in Defender for Cloud Apps (App connectors for Microsoft 365, Salesforce, Google Workspace, etc.).",
+  "Enable Defender for Cloud plans on subscriptions (Servers, Storage, Key Vault, Containers, SQL, Resource Manager).",
+  "In Sentinel decide once: Microsoft incident creation rules OR the Defender XDR incident integration - not both, or you get duplicates.",
+]
+noise = [
+  "Informational and low alerts from Defender for Cloud recommendations - forward High/Medium only.",
+]
+
+[ingest]
+secops = "Microsoft Graph security API / Defender XDR alerts integration (ingests alerts from all Defender products). Verify ingestion labels in your tenant's supported log types."
+sentinel = "Microsoft Defender XDR connector (incidents, alerts, CloudAppEvents, Identity* tables) and the Microsoft Defender for Cloud connector (SecurityAlert)."
+splunk = "Splunk Add-on for Microsoft Security (Graph security API alerts and incidents)."
+qradar = "Microsoft 365 Defender DSM and Microsoft Defender for Cloud (Azure Security Center) via Event Hubs."
+
+[sizing]
+event_bytes = 3000
+units = [
+  ["1,000 users (alerts + CloudAppEvents)", 0.3, 3],
+]
+
+[fields]
+rows = [
+  ["Alert name", "security_result.rule_name / summary", "AlertName / Title", "signature", "Event Name"],
+  ["Severity", "security_result.severity", "AlertSeverity / Severity", "severity", "Severity"],
+  ["Product", "metadata.product_name", "ProductName / ServiceSource", "vendor_product", "Log Source Type"],
+  ["Entity", "principal.hostname / principal.user.userid", "CompromisedEntity / AlertEvidence", "dest / user", "Hostname / username"],
+]
+
+[health]
+secops = '''
+metadata.vendor_name = "Microsoft"
+security_result.severity != "UNKNOWN_SEVERITY"
+$product = metadata.product_name
+match:
+  $product
+outcome:
+  $alerts = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $alerts desc
+'''
+sentinel = '''
+SecurityAlert
+| where TimeGenerated > ago(7d)
+| summarize Alerts = count(), High = countif(AlertSeverity == "High"), LastSeen = max(TimeGenerated) by ProductName
+| order by Alerts desc
+'''
+splunk = '''
+index=* sourcetype="ms365:defender:incident:alerts" earliest=-7d
+| stats count AS alerts latest(_time) AS last_seen BY serviceSource
+'''
+qradar = '''
+SELECT QIDNAME(qid) AS alert, COUNT(*) AS alerts, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCETYPENAME(devicetype) ILIKE '%Defender%'
+GROUP BY qid
+ORDER BY alerts DESC
+LAST 7 DAYS
+'''
+
+[quality]
+checks = [
+  "Each Defender product you license appears in the 7-day health query (silence usually means the connector is off, not that you are safe).",
+  "IdentityQueryEvents contains LDAP queries if Defender for Identity sensors are healthy.",
+]
+
+[detections]
+kql = ["SecurityAlert", "AlertInfo", "AlertEvidence", "CloudAppEvents", "IdentityQueryEvents", "IdentityLogonEvents", "IdentityDirectoryEvents"]
+yaral = ["cloudapps/mdca", "defender/cloud", "defender/identity"]
+
+[sample]
+format = "SecurityAlert record (JSON, abridged)"
+log = '''
+{"TimeGenerated":"2026-11-20T11:30:02Z","ProductName":"Microsoft Defender for Identity","AlertName":"Suspected DCSync attack (replication of directory services)",
+ "AlertSeverity":"High","CompromisedEntity":"WS-0142","Tactics":"CredentialAccess"}
+'''
