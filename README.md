@@ -4,10 +4,10 @@
 
 ### Onboard log sources into any SIEM the right way, and know exactly what detection coverage you get
 
-**22 log-source guides · Google SecOps, Microsoft Sentinel, Splunk and QRadar · onboarding planner · process playbook and templates**
+**24 log-source guides · Google SecOps, Microsoft Sentinel, Splunk and QRadar · onboarding planner · process playbook and templates**
 
 [![CI](https://github.com/rizwancyberlock-svg/siem-onboarding-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/rizwancyberlock-svg/siem-onboarding-kit/actions/workflows/ci.yml)
-![Sources](https://img.shields.io/badge/log%20sources-22-blue)
+![Sources](https://img.shields.io/badge/log%20sources-24-blue)
 ![SIEMs](https://img.shields.io/badge/SIEMs-SecOps%20%7C%20Sentinel%20%7C%20Splunk%20%7C%20QRadar-purple)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -33,7 +33,7 @@ This kit turns onboarding into an engineering process. For every common log sour
 
 | Part | What you get |
 |---|---|
-| 📚 **[22 log-source guides](docs/SOURCES.md)** | What to collect and why, configuration steps, noise to manage, ingestion for **Google SecOps / Sentinel / Splunk / QRadar**, sizing, field mapping (UDM / ASIM / CIM / QRadar), health-check queries in all four languages, acceptance checks and a synthetic sample event |
+| 📚 **[24 log-source guides](docs/SOURCES.md)** | What to collect and why, configuration steps, noise to manage, ingestion for **Google SecOps / Sentinel / Splunk / QRadar**, sizing, field mapping (UDM / ASIM / CIM / QRadar), health-check queries in all four languages, acceptance checks and a synthetic sample event |
 | 🧮 **Onboarding planner** (`kit.py plan`) | Inventory in, plan out: EPS and GB/day, onboarding order by detection value, the exact detections enabled in both libraries, ATT&CK coverage, enrichment prerequisites and the best next sources to add |
 | 🗺️ **[Process playbook](docs/PROCESS.md)** | Six phases with exit criteria, from kickoff to operations, plus a RACI |
 | 📋 **[Templates](templates/)** | Client questionnaire, log-source inventory, per-source acceptance checklist |
@@ -42,7 +42,8 @@ This kit turns onboarding into an engineering process. For every common log sour
 
 **Identity:** Windows Security Event Log · Microsoft Entra ID · PAM (CyberArk, ARCON)
 **Endpoint:** Microsoft Defender for Endpoint · Sysmon · CrowdStrike Falcon · SentinelOne · Linux (syslog + auditd)
-**Email & SaaS:** Microsoft 365 Unified Audit Log · Defender for Office 365 · Defender XDR alerts (Cloud Apps, Identity, Cloud)
+**Email & SaaS:** Microsoft 365 Unified Audit Log · Defender for Office 365 · Defender XDR alerts (Cloud Apps, Identity, Cloud) · GitHub audit log
+**Infrastructure:** VMware ESXi and vCenter
 **Network & web:** FortiGate · Cisco ASA/FTD · other firewalls and proxies via CEF · DNS (Windows DNS, Umbrella, Infoblox) · WAFs (F5, FortiWeb, Haltdos, Azure WAF)
 **Cloud:** Azure (Activity + Key Vault, Storage, SQL, DevOps) · AWS CloudTrail · Google Cloud Audit Logs
 **Data security:** IBM Guardium DAM · HSM / key management (Thales Luna, CipherTrust) · DLP (Purview, Symantec, Forcepoint, Netskope)
@@ -67,9 +68,9 @@ Example output for a fictitious 2,500-user hybrid enterprise ([full report](exam
 |---|---|
 | Log sources | 14 |
 | Estimated volume | 573 - 3,878 EPS · 37 - 288 GB/day |
-| Microsoft Sentinel detections enabled | 188 / 191 |
-| Google SecOps detections enabled | 249 / 298 |
-| MITRE ATT&CK techniques covered | 184 |
+| Microsoft Sentinel detections enabled | 205 / 208 |
+| Google SecOps detections enabled | 259 / 312 |
+| MITRE ATT&CK techniques covered | 196 |
 | Best next source | WAF: +6 techniques, +23 SecOps rules |
 
 The planner reads the real rule libraries, so the counts update automatically as rules are added:
@@ -107,8 +108,8 @@ python -m unittest discover -s tests -v
 
 | Repo | Role |
 |---|---|
-| [sentinel-kql-detections](https://github.com/rizwancyberlock-svg/sentinel-kql-detections) | 191 validated Microsoft Sentinel detections |
-| [open-yaral-detections](https://github.com/rizwancyberlock-svg/open-yaral-detections) | 298 Google SecOps (YARA-L) detections |
+| [sentinel-kql-detections](https://github.com/rizwancyberlock-svg/sentinel-kql-detections) | 208 validated Microsoft Sentinel detections |
+| [open-yaral-detections](https://github.com/rizwancyberlock-svg/open-yaral-detections) | 312 Google SecOps (YARA-L) detections |
 | [soc-triage-playbooks](https://github.com/rizwancyberlock-svg/soc-triage-playbooks) | What to do when the detections fire |
 | [rosetta-siem](https://github.com/rizwancyberlock-svg/rosetta-siem) | Translate rules between YARA-L, KQL, SPL and AQL |
 

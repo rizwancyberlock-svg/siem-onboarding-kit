@@ -1,12 +1,12 @@
-# Onboarding plan - Contoso (example)
+# Onboarding plan - Contoso
 
 | Metric | Value |
 |---|---|
 | Log sources | 14 |
 | Estimated volume | 573 - 3,878 EPS · 37.4 - 288.0 GB/day |
-| Sentinel detections enabled | 188 / 191 |
-| Google SecOps detections enabled | 249 / 298 |
-| MITRE ATT&CK techniques covered | 184 |
+| Sentinel detections enabled | 205 / 208 |
+| Google SecOps detections enabled | 259 / 312 |
+| MITRE ATT&CK techniques covered | 196 |
 
 ## Sizing by source
 
@@ -34,18 +34,18 @@ Rule-of-thumb estimates. Validate with a 7-day pilot before committing licence o
 
 Priority first, then by how many detections each source enables on its own.
 
-1. **Microsoft Defender for Endpoint (Defender XDR raw data)** (P1 - onboard first, enables 137 detections) - guide: `docs/sources/defender-for-endpoint.md`
-2. **Windows Security Event Log** (P1 - onboard first, enables 96 detections) - guide: `docs/sources/windows-security.md`
-3. **Microsoft Azure (Activity Log + resource logs: Key Vault, Storage, SQL, DevOps)** (P1 - onboard first, enables 61 detections) - guide: `docs/sources/azure.md`
-4. **Microsoft Entra ID (sign-in, audit, ID Protection)** (P1 - onboard first, enables 57 detections) - guide: `docs/sources/entra-id.md`
-5. **Microsoft 365 Unified Audit Log (Exchange, SharePoint, OneDrive, Teams, Purview DLP)** (P1 - onboard first, enables 37 detections) - guide: `docs/sources/m365-audit.md`
-6. **AWS CloudTrail (+ GuardDuty, S3 data events)** (P1 - onboard first, enables 34 detections) - guide: `docs/sources/aws-cloudtrail.md`
-7. **Fortinet FortiGate firewall** (P1 - onboard first, enables 34 detections) - guide: `docs/sources/fortigate.md`
+1. **Microsoft Defender for Endpoint (Defender XDR raw data)** (P1 - onboard first, enables 144 detections) - guide: `docs/sources/defender-for-endpoint.md`
+2. **Windows Security Event Log** (P1 - onboard first, enables 105 detections) - guide: `docs/sources/windows-security.md`
+3. **Microsoft Azure (Activity Log + resource logs: Key Vault, Storage, SQL, DevOps)** (P1 - onboard first, enables 63 detections) - guide: `docs/sources/azure.md`
+4. **Microsoft Entra ID (sign-in, audit, ID Protection)** (P1 - onboard first, enables 61 detections) - guide: `docs/sources/entra-id.md`
+5. **Microsoft 365 Unified Audit Log (Exchange, SharePoint, OneDrive, Teams, Purview DLP)** (P1 - onboard first, enables 39 detections) - guide: `docs/sources/m365-audit.md`
+6. **AWS CloudTrail (+ GuardDuty, S3 data events)** (P1 - onboard first, enables 36 detections) - guide: `docs/sources/aws-cloudtrail.md`
+7. **Fortinet FortiGate firewall** (P1 - onboard first, enables 36 detections) - guide: `docs/sources/fortigate.md`
 8. **DNS (Windows DNS, Cisco Umbrella, Infoblox, Zscaler)** (P1 - onboard first, enables 25 detections) - guide: `docs/sources/dns.md`
 9. **Microsoft Defender for Office 365 (email and URL telemetry)** (P1 - onboard first, enables 17 detections) - guide: `docs/sources/defender-for-office365.md`
 10. **Privileged Access Management (CyberArk, ARCON)** (P1 - onboard first, enables 11 detections) - guide: `docs/sources/pam.md`
-11. **Linux servers (syslog auth + auditd)** (P2 - high value, enables 22 detections) - guide: `docs/sources/linux.md`
-12. **Microsoft Defender XDR alerts (Cloud Apps, Identity, Cloud, Endpoint)** (P2 - high value, enables 17 detections) - guide: `docs/sources/defender-xdr-alerts.md`
+11. **Linux servers (syslog auth + auditd)** (P2 - high value, enables 24 detections) - guide: `docs/sources/linux.md`
+12. **Microsoft Defender XDR alerts (Cloud Apps, Identity, Cloud, Endpoint)** (P2 - high value, enables 20 detections) - guide: `docs/sources/defender-xdr-alerts.md`
 13. **IBM Guardium Data Protection (Database Activity Monitoring)** (P2 - high value, enables 12 detections) - guide: `docs/sources/ibm-guardium.md`
 14. **HSM and key management (Thales Luna Network HSM, Thales CipherTrust Manager)** (P2 - high value, enables 9 detections) - guide: `docs/sources/hsm-kms.md`
 
@@ -71,9 +71,12 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 
 ## Detections enabled
 
-<details><summary>Sentinel (188)</summary>
+<details><summary>Sentinel (205)</summary>
 
+- AD CS - Certificate issued with a requester-supplied SAN (ESC1)
+- AD CS - Certificate template or CA security settings changed
 - AWS - Admin policy attached, access key created for another user, or role trust changed
+- AWS - Bedrock model access enabled or invocation logging probed (LLMjacking)
 - AWS - Bulk retrieval of Secrets Manager / SSM secrets
 - AWS - Burst of EC2 instance launches (possible cryptojacking)
 - AWS - CloudTrail, GuardDuty or Config logging disabled
@@ -83,6 +86,9 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - AWS - Root account activity or console login without MFA
 - AWS - S3 Block Public Access removed or bucket made public
 - AWS - Security group opened to 0.0.0.0/0 on admin or database ports
+- Active Directory - AS-REP issued without Kerberos pre-authentication
+- Active Directory - Kerberos delegation attribute modified (RBCD / constrained delegation)
+- Azure - AI service keys listed or model deployment created by a new caller
 - Azure - AKS cluster admin credentials retrieved
 - Azure - Access keys or connection strings listed across several services
 - Azure - Anonymous reads from blob storage
@@ -118,6 +124,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - Database - Interactive database access outside business hours
 - Database - Large data read from Azure SQL (possible table dump)
 - Defender XDR - Alerts from three or more Defender products for the same user or device
+- Defender for Cloud - AI workload threat (jailbreak, prompt injection, sensitive data exposure)
 - Defender for Cloud - High severity workload alert
 - Defender for Cloud - Protection plan disabled on a subscription
 - Defender for Cloud Apps - Admin or sensitive activity from an anonymous proxy
@@ -171,6 +178,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - Endpoint - Shadow copies or backups deleted (ransomware precursor)
 - Endpoint - Software installed on a server or remote-access tool installed anywhere
 - Endpoint - Suspicious process opening a handle to LSASS
+- Endpoint - UAC bypass or service-account escalation to a SYSTEM shell
 - Endpoint - USB mass storage mounted on a server or critical device
 - Endpoint - Unsigned executable launched from a user-writable folder
 - Endpoint - Unusually large print volume by one user
@@ -186,6 +194,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - Entra ID - Burst of failed service principal sign-ins
 - Entra ID - Cloud user created manually (not by HR / directory sync)
 - Entra ID - Conditional Access policy created, changed or deleted
+- Entra ID - Device code flow sign-in by a user
 - Entra ID - Domain added, verified or federation settings changed
 - Entra ID - Exchange Online / Outlook sign-in failures burst
 - Entra ID - Federated credential added to an app or managed identity
@@ -202,6 +211,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - Entra ID - Privileged directory role assigned
 - Entra ID - Privileged role activated outside business hours
 - Entra ID - Repeated failed sign-ins for an admin account
+- Entra ID - Service principal or AI agent accessing a new resource from a new IP
 - Entra ID - Sign-in by a dormant account (no activity for 30+ days)
 - Entra ID - Sign-in from an anonymizing service (Tor, anonymous VPN)
 - Entra ID - Smart lockout triggered for many accounts
@@ -215,9 +225,11 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - Exchange Online - Mailbox accessed by someone other than the owner
 - Exchange Online - Mailbox auditing disabled or audit bypass set
 - Exchange Online - Mailbox-level forwarding to an external address
+- GitHub - Repository made public, sensitive access change, or mass clone
 - Linux - Repeated sudo failures or sudo to an interactive root shell
 - Microsoft 365 - Mass file download from SharePoint / OneDrive
 - Microsoft 365 - Suspicious inbox rule (forward, redirect, delete or hide)
+- Microsoft 365 - eDiscovery / content search created, run or exported
 - Microsoft Purview - DLP policy match on email or files
 - Network - Allowed cleartext protocol to the internet (Telnet, FTP, TFTP, rsh)
 - Network - DNS resolution of a threat-intelligence domain
@@ -234,12 +246,17 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - Network - Single client generating an extreme DNS query volume
 - Network - Unusually large ICMP volume from one host (possible tunneling)
 - Network - Vertical port scan against one host
+- PAM - Bulk privileged password retrieval from the vault
+- PAM - Vault policy, safe permission or session recording change
 - Power Automate - Flow created that sends data to external services
+- SIEM health - Security log source went silent
 - SharePoint - Mass access to files on sensitive sites
 - SharePoint / OneDrive - Anonymous 'Anyone' link created
 - SharePoint / OneDrive - Files shared with personal email domains
 - SharePoint / OneDrive - Mass file deletion by one user
 - Teams - External user opens a chat posing as IT or security
+- VMware ESXi - Mass VM shutdown or encryption preparation from the shell
+- VMware ESXi - SSH or ESXi Shell enabled, or lockdown mode disabled
 - Web - Application Gateway WAF blocking a burst of attacks from one client
 - Web - Exploit payloads in requested URLs (Log4Shell, traversal, SSRF, command injection)
 - Web - WAF matched an attack but did not block it (detection mode)
@@ -264,7 +281,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 
 </details>
 
-<details><summary>Google SecOps (249)</summary>
+<details><summary>Google SecOps (259)</summary>
 
 - `arcon_bulk_password_view`
 - `arcon_login_failures`
@@ -280,6 +297,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `auth_shared_account_many_hosts`
 - `auth_spray_then_success`
 - `aws_access_denied_enumeration`
+- `aws_bedrock_model_access_or_logging_probe`
 - `aws_cloudtrail_tampering`
 - `aws_cloudwatch_logs_deleted`
 - `aws_config_recorder_stopped`
@@ -305,6 +323,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `aws_vpc_flow_logs_deleted`
 - `azure_access_keys_harvesting`
 - `azure_acr_credentials`
+- `azure_ai_service_keys_or_deployment`
 - `azure_aks_admin_credentials`
 - `azure_authorization_failure_enumeration`
 - `azure_automation_or_logicapp_changed`
@@ -357,6 +376,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `entra_app_only_permission_granted`
 - `entra_bulk_user_deletion`
 - `entra_conditional_access_changed`
+- `entra_device_code_sign_in`
 - `entra_directory_role_assigned`
 - `entra_federated_credential_added`
 - `entra_federation_settings_changed`
@@ -366,6 +386,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `entra_mfa_method_changed`
 - `entra_sensitive_group_member_added`
 - `entra_sp_credentials_added`
+- `entra_sp_signin_resource_fanout`
 - `entra_token_theft_risk_detection`
 - `fgt_admin_login_bruteforce`
 - `fgt_admin_login_from_internet`
@@ -410,6 +431,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `m365_sharepoint_mass_deletion`
 - `m365_sharing_with_personal_domain`
 - `m365_teams_external_impersonation`
+- `mdc_ai_workload_threat_alert`
 - `mdc_defender_plan_disabled`
 - `mdc_high_severity_workload_alert`
 - `mdca_activity_from_anonymous_proxy`
@@ -452,8 +474,11 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `win_accessibility_features_backdoor`
 - `win_account_lockout_burst`
 - `win_ad_recon_commands`
+- `win_adcs_certificate_with_san`
+- `win_adcs_template_or_ca_security_changed`
 - `win_application_crash_burst`
 - `win_archive_with_password`
+- `win_asrep_roasting_no_preauth`
 - `win_audit_policy_tampering`
 - `win_backup_files_deleted`
 - `win_backup_or_security_services_stopped`
@@ -472,6 +497,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `win_hidden_account_created`
 - `win_inhibit_system_recovery`
 - `win_kerberoasting_tooling`
+- `win_kerberos_delegation_modified`
 - `win_lateral_network_logon_burst`
 - `win_local_account_created`
 - `win_local_admin_added_cmd`
@@ -509,6 +535,7 @@ Ranked by additional ATT&CK techniques they would unlock with the current detect
 - `win_service_created_suspicious_path`
 - `win_sqlserver_spawns_shell`
 - `win_tunneling_tool`
+- `win_uac_bypass_or_service_elevation`
 - `win_usn_journal_deletion`
 - `win_vulnerable_driver_loaded`
 - `win_webserver_spawns_shell`

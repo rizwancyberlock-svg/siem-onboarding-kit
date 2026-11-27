@@ -1,0 +1,86 @@
+id = "github"
+name = "GitHub (Enterprise / Organization audit log)"
+category = "Email & SaaS"
+priority = 2
+why = "Source code and the secrets inside it are prime targets. The audit log shows repositories made public, mass cloning, new deploy keys and tokens, new members, and secret scanning being disabled. None of this is visible in endpoint or network logs."
+
+collect = [
+  ["Audit log (organization / enterprise)", "repo.access (visibility), org.add_member, deploy and public key creation, personal access token events, policy changes"],
+  ["Git events (enterprise audit log streaming)", "git.clone, git.push, repo.download_zip, used to detect mass cloning"],
+  ["Secret scanning and push protection alerts", "Secrets committed to repositories, and bypasses of push protection"],
+]
+config = [
+  "GitHub Enterprise Cloud: enable audit log streaming (Settings → Audit log → Log streaming) to Amazon S3, Azure Event Hubs, Google Cloud Storage, Splunk or Datadog. Include Git events.",
+  "Organizations without Enterprise: poll the organization audit-log REST API with a GitHub App or fine-grained token (read-only, audit log scope).",
+  "Enable source IP disclosure for the enterprise so audit events carry actor IPs.",
+  "Connect GitHub to Defender for Cloud Apps if you use Microsoft Sentinel or Defender XDR.",
+]
+noise = [
+  "git.clone by CI runners is high volume. Keep it, because mass-clone detection depends on it, but exclude known automation identities in rules rather than at collection.",
+]
+
+[ingest]
+secops = "Audit log streaming to a GCS or S3 bucket, then a SecOps feed from that bucket. Ingestion label: GITHUB."
+sentinel = "Defender for Cloud Apps GitHub connector (CloudAppEvents), or the GitHub data connector from the Content hub (audit log polling into a custom table)."
+splunk = "Audit log streaming directly to Splunk HEC, or the Splunk Add-on for GitHub."
+qradar = "Universal Cloud REST API protocol polling the audit-log API, or log streaming to S3 collected with the Amazon AWS S3 REST API protocol, parsed by a custom or Universal DSM."
+
+[sizing]
+event_bytes = 900
+units = [
+  ["organization (per 100 developers)", 0.1, 2],
+]
+
+[fields]
+rows = [
+  ["Action", "metadata.product_event_type", "ActionType", "action", "QIDNAME / EventName"],
+  ["Actor", "principal.user.userid", "AccountDisplayName", "user", "username"],
+  ["Repository", "target.resource.name", "ObjectName", "repo", "Repository (custom)"],
+  ["Source IP", "principal.ip", "IPAddress", "src", "sourceip"],
+]
+
+[health]
+secops = '''
+metadata.log_type = "GITHUB"
+$action = metadata.product_event_type
+match:
+  $action
+outcome:
+  $events = count(metadata.id)
+  $last_seen = max(metadata.event_timestamp.seconds)
+order:
+  $events desc
+'''
+sentinel = '''
+CloudAppEvents
+| where TimeGenerated > ago(24h) and Application has "GitHub"
+| summarize Events = count(), Actions = dcount(ActionType), LastSeen = max(TimeGenerated) by Application
+'''
+splunk = '''
+index=* sourcetype=github:* earliest=-24h
+| stats count AS events dc(action) AS actions latest(_time) AS last_seen BY sourcetype
+'''
+qradar = '''
+SELECT LOGSOURCENAME(logsourceid) AS log_source, COUNT(*) AS events, MAX(starttime) AS last_seen
+FROM events
+WHERE LOGSOURCENAME(logsourceid) ILIKE '%github%'
+GROUP BY logsourceid
+LAST 24 HOURS
+'''
+
+[quality]
+checks = [
+  "Changing a test repository's visibility produces a repo.access event with the actor and IP.",
+  "Git clone events arrive (enterprise streaming with Git events enabled).",
+  "Actor IPs are populated (source IP disclosure enabled).",
+]
+
+[detections]
+kql = ["CloudAppEvents"]
+yaral = ["devops/github"]
+
+[sample]
+format = "JSON (audit log streaming)"
+log = '''
+{"action":"repo.access","actor":"jdoe","repo":"example-org/payments-api","visibility":"public","actor_ip":"198.51.100.24","@timestamp":1795500000000}
+'''
